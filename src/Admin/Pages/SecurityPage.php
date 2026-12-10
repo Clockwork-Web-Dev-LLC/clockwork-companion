@@ -2,6 +2,8 @@
 
 namespace ClockworkCompanion\Admin\Pages;
 
+use ClockworkCompanion\AbuseDetector\Settings as AbuseDetectorSettings;
+use ClockworkCompanion\AbuseDetector\Store as AbuseDetectorStore;
 use ClockworkCompanion\ActionLog\Repository;
 use ClockworkCompanion\Admin\Actions\RunSecurityScanAction;
 use ClockworkCompanion\Admin\Layout;
@@ -175,6 +177,7 @@ class SecurityPage
         self::renderPressableSummary();
         self::renderHistorySection();
         self::renderAuthFailuresCard();
+        self::renderAbuseDetectorCard();
         self::renderInlineStyles();
     }
 
@@ -322,6 +325,122 @@ class SecurityPage
                             <?php endforeach; ?>
                         </tbody>
                     </table>
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php
+    }
+
+    /**
+     * Renders a card on Tools → Clockwork → Security for the REST abuse
+     * detector: on/off state, policy summary, and any currently-flagged
+     * users with a button to clear each flag.
+     *
+     * Policy (enabled, thresholds, exempt roles) is pushed by Clockwork, the
+     * same model as Gatekeeper — this card is read-only about the policy
+     * itself, it only acts on individual flags.
+     */
+    private static function renderAbuseDetectorCard(): void
+    {
+        $settings = AbuseDetectorSettings::get();
+        $enabled = AbuseDetectorSettings::enabled();
+        $forcedOff = defined('CLOCKWORK_ABUSE_DETECTOR_DISABLE') && constant('CLOCKWORK_ABUSE_DETECTOR_DISABLE');
+        $flagged = AbuseDetectorStore::flaggedUsers();
+        $windowMinutes = max(1, (int) round(((int) $settings['window_seconds']) / 60));
+
+        ?>
+        <div class="clockwork-card" style="margin-top: 16px;">
+            <div class="clockwork-card__head">
+                <h2>REST abuse detector</h2>
+                <?php if ($forcedOff || ! $enabled) : ?>
+                    <span class="clockwork-pill clockwork-pill--muted">Off</span>
+                <?php elseif (count($flagged) > 0) : ?>
+                    <span class="clockwork-pill clockwork-pill--warn"><?php echo (int) count($flagged); ?> flagged</span>
+                <?php else : ?>
+                    <span class="clockwork-pill clockwork-pill--ok"><i class="dashicons dashicons-yes"></i> No flags</span>
+                <?php endif; ?>
+            </div>
+            <div class="clockwork-card__body">
+                <p style="margin: 0 0 12px; color: #4b5563;">
+                    Watches logged-in users' REST activity for scripted abuse — a high rate of
+                    failed/forbidden responses, or scanning across many endpoints in quick
+                    succession — and flags the account for whatever this site does with a
+                    flagged user (e.g. deactivation). Administrators are never flagged.
+                </p>
+
+                <?php if ($forcedOff) : ?>
+                    <div class="clockwork-notice clockwork-notice--muted">
+                        Switched off on this server by the CLOCKWORK_ABUSE_DETECTOR_DISABLE constant in wp-config.php.
+                    </div>
+                <?php elseif (! $enabled) : ?>
+                    <div class="clockwork-notice clockwork-notice--muted">
+                        Off until <?php echo esc_html(WhiteLabel::getAuthorName()); ?> turns it on for this site. REST activity is not monitored.
+                    </div>
+                <?php else : ?>
+                    <p style="margin: 0 0 12px; color: #4b5563;">
+                        <?php echo esc_html(sprintf(
+                            'Flags an account after %1$d error responses or %2$d distinct endpoints within %3$d minutes.',
+                            (int) $settings['error_threshold'],
+                            (int) $settings['route_breadth_threshold'],
+                            $windowMinutes
+                        )); ?>
+                    </p>
+                <?php endif; ?>
+
+                <?php if ($flagged !== []) : ?>
+                    <table class="clockwork-table">
+                        <thead>
+                            <tr>
+                                <th>User</th>
+                                <th>Flagged</th>
+                                <th>Signals</th>
+                                <th style="width: 100px;"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($flagged as $row) : ?>
+                                <?php
+                                $user = get_userdata($row['user_id']);
+                                $reason = is_array($row['reason']) ? $row['reason'] : [];
+                                $reasons = implode(', ', array_map(
+                                    static fn ($r) => str_replace('_', ' ', (string) $r),
+                                    is_array($reason['reasons'] ?? null) ? $reason['reasons'] : []
+                                ));
+                                ?>
+                                <tr>
+                                    <td>
+                                        <?php if ($user instanceof \WP_User) : ?>
+                                            <?php echo esc_html($user->user_login); ?>
+                                            <span style="color: #6b7280;">(<?php echo esc_html($user->user_email); ?>)</span>
+                                        <?php else : ?>
+                                            User #<?php echo (int) $row['user_id']; ?>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td><?php echo esc_html($row['flagged_at']); ?> UTC</td>
+                                    <td>
+                                        <?php echo esc_html($reasons); ?>
+                                        <span style="color: #6b7280;">
+                                            (<?php echo (int) ($reason['error_count'] ?? 0); ?> errors,
+                                            <?php echo (int) ($reason['route_count'] ?? 0); ?> endpoints)
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
+                                            <?php wp_nonce_field('clockwork_abuse_detector_clear_'.$row['user_id']); ?>
+                                            <input type="hidden" name="action" value="clockwork_abuse_detector_clear_flag" />
+                                            <input type="hidden" name="user_id" value="<?php echo (int) $row['user_id']; ?>" />
+                                            <button type="submit" class="button button-small">Clear flag</button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                    <p class="description" style="margin-top: 8px;">
+                        Clearing a flag resets detection only — it does not restore the account's role or access.
+                    </p>
+                <?php elseif ($enabled) : ?>
+                    <div class="clockwork-notice clockwork-notice--ok">No user has been flagged.</div>
                 <?php endif; ?>
             </div>
         </div>

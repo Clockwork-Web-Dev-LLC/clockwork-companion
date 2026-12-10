@@ -6,6 +6,8 @@ use ClockworkCompanion\AbuseDetector\Detector;
 use ClockworkCompanion\AbuseDetector\Schema;
 use ClockworkCompanion\AbuseDetector\Settings;
 use ClockworkCompanion\AbuseDetector\Store;
+use ClockworkCompanion\Admin\Actions\ClearAbuseFlagAction;
+use ClockworkCompanion\Admin\Pages\SecurityPage;
 use ClockworkCompanion\Auth\HmacVerifier;
 use ClockworkCompanion\Auth\Secret;
 use ClockworkCompanion\Plugin;
@@ -353,5 +355,38 @@ class AbuseDetectorTest extends TestCase
         Detector::observe(new WP_REST_Response(['ok' => true], 200), ['route' => '/buddyboss/v1/members'], new WP_REST_Request('GET', '/buddyboss/v1/members'));
 
         $this->assertFalse(Store::isFlagged(6));
+    }
+
+    // ---------------------------------------------------------------------
+    // Security page: "Clear flag" admin-post action
+    // ---------------------------------------------------------------------
+
+    public function testClearFlagActionRequiresManageOptions(): void
+    {
+        $GLOBALS['wp_test_current_user_can'] = false;
+        $_POST = ['user_id' => '9'];
+
+        try {
+            (new ClearAbuseFlagAction())->handle();
+            $this->fail('handle() ran without manage_options');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('wp_die [403]', $e->getMessage());
+        } finally {
+            $GLOBALS['wp_test_current_user_can'] = true;
+        }
+    }
+
+    public function testClearFlagActionResetsTheUsersCountersAndRedirectsToSecurityPage(): void
+    {
+        Settings::update(['enabled' => true, 'error_threshold' => 1, 'route_breadth_threshold' => 100]);
+        $GLOBALS['wp_test_current_user'] = new WP_User('flagged@example.com', 5, 'flagged', ['subscriber']);
+        Detector::observe(new WP_REST_Response(null, 404), ['route' => '/buddyboss/v1/members'], new WP_REST_Request('GET', '/buddyboss/v1/members'));
+        $this->assertTrue(Store::isFlagged(5));
+
+        $_POST = ['user_id' => '5'];
+        (new ClearAbuseFlagAction())->handle();
+
+        $this->assertFalse(Store::isFlagged(5));
+        $this->assertStringContainsString('page='.SecurityPage::SLUG, (string) $GLOBALS['wp_test_last_redirect']);
     }
 }

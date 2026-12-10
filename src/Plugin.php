@@ -6,6 +6,7 @@ use ClockworkCompanion\AbuseDetector\Detector as AbuseDetector;
 use ClockworkCompanion\AbuseDetector\Schema as AbuseDetectorSchema;
 use ClockworkCompanion\AbuseDetector\Store as AbuseDetectorStore;
 use ClockworkCompanion\ActionLog\Schema as ActionLogSchema;
+use ClockworkCompanion\Admin\Actions\ClearAbuseFlagAction;
 use ClockworkCompanion\Admin\Actions\RunSecurityScanAction;
 use ClockworkCompanion\Admin\DashboardWidget;
 use ClockworkCompanion\Admin\FormsAjaxHandlers;
@@ -252,6 +253,10 @@ class Plugin
         // admin-post.php handler for the Security page's "Run scan now" buttons.
         // Nonce + manage_options gated; unrelated to the HMAC REST routes above.
         (new RunSecurityScanAction())->register();
+
+        // admin-post.php handler for the Security page's "Clear flag" button
+        // on the REST abuse detector card. Same auth model as the scan action.
+        (new ClearAbuseFlagAction())->register();
 
         // admin-post.php handler for the Login Security page (2FA enroll /
         // confirm / disable / migrate). Current-user-only operations.

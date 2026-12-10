@@ -5,6 +5,11 @@ Versions track `CLOCKWORK_COMPANION_VERSION` in `clockwork-companion.php`. Earli
 ## [Unreleased]
 
 
+## 1.46.0 — 2026-12-10
+
+### Added
+- **REST abuse detector card on the Security page**: shows on/off state, the current policy summary, and any currently-flagged users with a "Clear flag" button per user. Clearing a flag resets Companion's own detection state only — it does not restore the account's role, which stays a deliberate site-specific decision.
+
 ## 1.45.0 — 2026-12-10
 
 ### Added
