@@ -329,6 +329,13 @@ if (! function_exists('sanitize_email')) {
     }
 }
 
+if (! function_exists('sanitize_key')) {
+    function sanitize_key(string $key): string
+    {
+        return (string) preg_replace('/[^a-z0-9_\-]/', '', strtolower($key));
+    }
+}
+
 if (! function_exists('esc_url_raw')) {
     function esc_url_raw(string $url): string
     {

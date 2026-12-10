@@ -2,6 +2,9 @@
 
 namespace ClockworkCompanion;
 
+use ClockworkCompanion\AbuseDetector\Detector as AbuseDetector;
+use ClockworkCompanion\AbuseDetector\Schema as AbuseDetectorSchema;
+use ClockworkCompanion\AbuseDetector\Store as AbuseDetectorStore;
 use ClockworkCompanion\ActionLog\Schema as ActionLogSchema;
 use ClockworkCompanion\Admin\Actions\RunSecurityScanAction;
 use ClockworkCompanion\Admin\DashboardWidget;
@@ -126,6 +129,12 @@ class Plugin
         'environment',
         'update-exceptions',
         'client-notifications',
+        // Per-user REST abuse detector (1.38.0): flags a logged-in user who
+        // trips a high-error-rate or endpoint-scanning threshold and fires
+        // clockwork_companion_user_flagged_abusive for site-specific code to
+        // act on. /abuse-detector-settings pushes policy; /abuse-flags lists
+        // and clears flags.
+        'abuse-detector',
     ];
 
     public function boot(): void
@@ -137,6 +146,7 @@ class Plugin
             AuthAuditSchema::class,
             ResourceSchema::class,
             \ClockworkCompanion\Gatekeeper\Schema::class,
+            AbuseDetectorSchema::class,
         ]);
 
         // Login lockouts. The prune is scheduled even while Gatekeeper is off
@@ -145,6 +155,13 @@ class Plugin
         \ClockworkCompanion\Gatekeeper\Store::maybeSchedulePrune();
         register_deactivation_hook(CLOCKWORK_COMPANION_FILE, [\ClockworkCompanion\Gatekeeper\Store::class, 'unschedulePrune']);
         \ClockworkCompanion\Gatekeeper\Gate::register();
+
+        // REST abuse detector. Same enable-gated pattern as Gatekeeper above:
+        // the prune runs regardless so old counters age out, but observe()
+        // is a no-op until Clockwork has pushed `enabled: true`.
+        AbuseDetectorStore::maybeSchedulePrune();
+        register_deactivation_hook(CLOCKWORK_COMPANION_FILE, [AbuseDetectorStore::class, 'unschedulePrune']);
+        AbuseDetector::register();
 
         // Third-party plugin compatibility shims — run before route registration
         // so any filters they install are live by the time WordPress's REST
@@ -208,6 +225,8 @@ class Plugin
             (new EnvironmentRoute())->register();
             (new \ClockworkCompanion\Rest\UpdateExceptionsRoute())->register();
             (new \ClockworkCompanion\Rest\ClientNotificationsRoute())->register();
+            (new \ClockworkCompanion\Rest\AbuseDetectorSettingsRoute())->register();
+            (new \ClockworkCompanion\Rest\AbuseFlagsRoute())->register();
         });
 
         // Self-service Forms tab AJAX. Capability + nonce gated; distinct
