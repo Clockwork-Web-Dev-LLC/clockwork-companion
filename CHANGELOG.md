@@ -5,6 +5,11 @@ Versions track `CLOCKWORK_COMPANION_VERSION` in `clockwork-companion.php`. Earli
 ## [Unreleased]
 
 
+## 1.45.0 — 2026-12-10
+
+### Added
+- **REST abuse detector (`AbuseDetector\*`, `/abuse-detector-settings`, `/abuse-flags`)**: flags a logged-in user whose REST activity in a sliding window crosses either of two thresholds — an error rate (401/403/404 responses) or endpoint breadth (distinct route patterns hit) — and fires `clockwork_companion_user_flagged_abusive` for site-specific code to act on (Companion itself takes no action against the account). Logged to the Activity log as `user_flagged_abusive`. Disabled by default; `/abuse-detector-settings` pushes policy (thresholds, window, exempt roles/user IDs), `/abuse-flags` lists and clears flags. Prompted by a scripted account that registered through an open signup form and then scraped member/group/newsletter REST endpoints.
+
 ## 1.44.1 — 2026-11-12
 
 ### Changed
