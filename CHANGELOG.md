@@ -5,6 +5,11 @@ Versions track `CLOCKWORK_COMPANION_VERSION` in `clockwork-companion.php`. Earli
 ## [Unreleased]
 
 
+## 1.46.1 — 2026-12-10
+
+### Fixed
+- **Abuse detector settings now autoload**: this option is read on every authenticated REST request, but was cached non-autoloaded, which left it vulnerable to WordPress's "notoptions" negative-cache getting stuck on a stale "doesn't exist" state under some object-cache setups — observed on community.gadoe.org, where the Security page kept showing the detector as off even after it was enabled. Autoloading it loads it as part of the single preloaded options blob instead, sidestepping that cache path entirely.
+
 ## 1.46.0 — 2026-12-10
 
 ### Added

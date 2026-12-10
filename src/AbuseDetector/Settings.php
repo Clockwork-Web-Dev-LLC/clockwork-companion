@@ -77,7 +77,13 @@ class Settings
                 : $current['ignore_user_ids'],
         ]);
 
-        update_option(self::OPTION, $merged, false);
+        // Autoloaded deliberately: Detector::observe() reads this on every
+        // authenticated REST request, so it belongs in the single preloaded
+        // options blob rather than behind WordPress's per-option cache +
+        // "notoptions" negative-cache, which some object-cache setups can
+        // resurrect to a stale "doesn't exist" state after this option is
+        // first created.
+        update_option(self::OPTION, $merged, true);
     }
 
     public static function enabled(): bool
