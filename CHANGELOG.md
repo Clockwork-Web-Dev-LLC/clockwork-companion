@@ -5,6 +5,11 @@ Versions track `CLOCKWORK_COMPANION_VERSION` in `clockwork-companion.php`. Earli
 ## [Unreleased]
 
 
+## 1.46.2 — 2026-12-10
+
+### Changed
+- Renamed the Security page card from "REST abuse detector" to **"Suspicious activity monitor"** — friendlier, less alarming label for the same feature. No behavior change; internal names (classes, options, hooks, REST routes) are unchanged.
+
 ## 1.46.1 — 2026-12-10
 
 ### Fixed

@@ -332,9 +332,9 @@ class SecurityPage
     }
 
     /**
-     * Renders a card on Tools → Clockwork → Security for the REST abuse
-     * detector: on/off state, policy summary, and any currently-flagged
-     * users with a button to clear each flag.
+     * Renders a card on Tools → Clockwork → Security for the suspicious
+     * activity monitor: on/off state, policy summary, and any currently-
+     * flagged users with a button to clear each flag.
      *
      * Policy (enabled, thresholds, exempt roles) is pushed by Clockwork, the
      * same model as Gatekeeper — this card is read-only about the policy
@@ -351,7 +351,7 @@ class SecurityPage
         ?>
         <div class="clockwork-card" style="margin-top: 16px;">
             <div class="clockwork-card__head">
-                <h2>REST abuse detector</h2>
+                <h2>Suspicious activity monitor</h2>
                 <?php if ($forcedOff || ! $enabled) : ?>
                     <span class="clockwork-pill clockwork-pill--muted">Off</span>
                 <?php elseif (count($flagged) > 0) : ?>
