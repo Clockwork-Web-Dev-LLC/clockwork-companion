@@ -127,4 +127,47 @@ class TwoFactorLoginTest extends TestCase
         $this->assertInstanceOf(WP_Error::class, (new LoginInterceptor())->maybeChallenge($enrolled));
         $this->assertSame($other, (new LoginInterceptor())->maybeChallenge($other));
     }
+
+    /**
+     * Wordfence's AJAX preflight must get the user back (it answers JSON and
+     * sets no cookie), instead of our challenge page plus exit.
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testWordfenceAjaxPreflightIsNotChallenged(): void
+    {
+        $GLOBALS['wp_test_doing_ajax'] = true;
+        $_POST['action'] = 'wordfence_ls_authenticate';
+        $user = $GLOBALS['wp_test_users'][self::USER_ID];
+
+        $this->assertTrue(LoginInterceptor::isWordfencePreflight());
+        $this->assertSame($user, (new LoginInterceptor())->maybeChallenge($user));
+        $this->assertSame([], $GLOBALS['wp_test_auth_cookie_set']);
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testWordfencePreflightStillRefusesLockedAccount(): void
+    {
+        $GLOBALS['wp_test_doing_ajax'] = true;
+        $_POST['action'] = 'wordfence_ls_authenticate';
+        update_user_meta(self::USER_ID, LoginInterceptor::META_LOCKED_UNTIL, time() + 600);
+
+        $result = (new LoginInterceptor())->maybeChallenge($GLOBALS['wp_test_users'][self::USER_ID]);
+        $this->assertInstanceOf(WP_Error::class, $result);
+        $this->assertSame('clockwork_2fa_locked', $result->get_error_code());
+    }
+
+    public function testOnlyWordfencesAjaxActionCountsAsPreflight(): void
+    {
+        $GLOBALS['wp_test_doing_ajax'] = true;
+        $_POST['action'] = 'some_other_login';
+        $this->assertFalse(LoginInterceptor::isWordfencePreflight());
+
+        $GLOBALS['wp_test_doing_ajax'] = false;
+        $_POST['action'] = 'wordfence_ls_authenticate';
+        $this->assertFalse(LoginInterceptor::isWordfencePreflight());
+
+        unset($GLOBALS['wp_test_doing_ajax'], $_POST['action']);
+    }
 }

@@ -5,6 +5,11 @@ Versions track `CLOCKWORK_COMPANION_VERSION` in `clockwork-companion.php`. Earli
 ## [Unreleased]
 
 
+## 1.46.3 — 2026-12-14
+
+### Fixed
+- **Login broken for 2FA users on sites where Wordfence Login Security intercepts the login form** (seen on gacss.org once Wordfence passkeys were enabled). Wordfence first sends the username and password to `admin-ajax.php?action=wordfence_ls_authenticate` and expects JSON back. That request runs the `authenticate` chain, so Companion's 2FA gate printed its code page and exited inside it, and Wordfence showed "An error was encountered while trying to authenticate" to every enrolled user. `LoginInterceptor` now skips the challenge for that preflight only (`isWordfencePreflight()`). The preflight never sets an auth cookie, and the form's real POST to `wp-login.php` is still challenged. Locked-out accounts are still refused during the preflight. Sites that got the temporary `clockwork-wfls-ajax-2fa-hotfix.php` mu-plugin can delete it after updating; it already stands down on 1.46.3+.
+
 ## 1.46.2 — 2026-12-10
 
 ### Changed

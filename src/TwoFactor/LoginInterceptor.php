@@ -116,6 +116,11 @@ class LoginInterceptor
                 'Too many incorrect verification codes. Sign-in for this account is paused for a few minutes.'
             );
         }
+        if (self::isWordfencePreflight()) {
+            // Let Wordfence answer its JSON "go ahead"; the form then POSTs to
+            // wp-login.php, where this filter runs again and challenges.
+            return $user;
+        }
 
         $token = bin2hex(random_bytes(24));
         set_transient(self::TRANSIENT_PREFIX.$token, [
@@ -127,6 +132,22 @@ class LoginInterceptor
 
         $this->renderChallenge($token, '');
         exit;
+    }
+
+    /**
+     * Wordfence Login Security intercepts the login form and first POSTs the
+     * credentials to admin-ajax.php?action=wordfence_ls_authenticate, which
+     * runs the `authenticate` chain and expects JSON back. Printing the
+     * challenge page there breaks the JSON, and Wordfence shows "An error was
+     * encountered while trying to authenticate" to every enrolled user. That
+     * handler only answers whether to continue and never sets an auth cookie,
+     * so skipping the challenge for it opens nothing: the real wp-login.php
+     * POST that follows is still challenged.
+     */
+    public static function isWordfencePreflight(): bool
+    {
+        return function_exists('wp_doing_ajax') && wp_doing_ajax()
+            && ($_POST['action'] ?? null) === 'wordfence_ls_authenticate';
     }
 
     /**
