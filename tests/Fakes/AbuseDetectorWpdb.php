@@ -67,8 +67,8 @@ class AbuseDetectorWpdb
         }
 
         return [
-            'error_count' => $row['error_count'],
             'routes_seen' => $row['routes_seen'],
+            'error_paths' => $row['error_paths'],
             'window_start' => $row['window_start'],
             'flagged_at' => $row['flagged_at'],
         ];
@@ -111,12 +111,13 @@ class AbuseDetectorWpdb
         }
 
         if (str_contains($template, 'ON DUPLICATE KEY UPDATE')) {
-            [$userId, $errorCount, $routesSeen, $windowStart, $created, $updated] = $args;
+            [$userId, $errorCount, $routesSeen, $errorPaths, $windowStart, $created, $updated] = $args;
             $userId = (int) $userId;
             $this->rows[$userId] = [
                 'user_id' => $userId,
                 'error_count' => $errorCount,
                 'routes_seen' => $routesSeen,
+                'error_paths' => $errorPaths,
                 'window_start' => $windowStart,
                 'flagged_at' => $this->rows[$userId]['flagged_at'] ?? null,
                 'flagged_reason' => $this->rows[$userId]['flagged_reason'] ?? null,

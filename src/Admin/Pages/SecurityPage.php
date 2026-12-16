@@ -362,8 +362,8 @@ class SecurityPage
             </div>
             <div class="clockwork-card__body">
                 <p style="margin: 0 0 12px; color: #4b5563;">
-                    Watches logged-in users' REST activity for scripted abuse — a high rate of
-                    failed/forbidden responses, or scanning across many endpoints in quick
+                    Watches logged-in users' REST activity for scripted abuse — many different
+                    failed/forbidden URLs, or scanning across many endpoints in quick
                     succession — and flags the account for whatever this site does with a
                     flagged user (e.g. deactivation). Administrators are never flagged.
                 </p>
@@ -379,7 +379,7 @@ class SecurityPage
                 <?php else : ?>
                     <p style="margin: 0 0 12px; color: #4b5563;">
                         <?php echo esc_html(sprintf(
-                            'Flags an account after %1$d error responses or %2$d distinct endpoints within %3$d minutes.',
+                            'Flags an account after %1$d different failing URLs or %2$d distinct endpoints within %3$d minutes.',
                             (int) $settings['error_threshold'],
                             (int) $settings['route_breadth_threshold'],
                             $windowMinutes

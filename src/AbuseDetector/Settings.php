@@ -22,14 +22,15 @@ class Settings
             'enabled' => false,
             // Sliding window the two signals below are measured over.
             'window_seconds' => 120,
-            // Authenticated REST responses in-window with status 401/403/404
-            // at or above this count flags the user.
+            // Distinct URLs answered 401/403/404 in-window at or above this
+            // count flags the user. Retries of one URL count once.
             'error_threshold' => 8,
             // Distinct REST routes (patterns, not literal URLs) hit in-window
             // at or above this count flags the user — the endpoint-scanning
             // signal (members, groups, newsletters, plugin probes, etc. in
-            // quick succession).
-            'route_breadth_threshold' => 12,
+            // quick succession). Starting the BuddyBoss app or opening the
+            // block editor takes 12+, so this has to sit well above that.
+            'route_breadth_threshold' => 60,
             // Roles never flagged, regardless of activity.
             'exempt_roles' => ['administrator'],
             // Specific user IDs never flagged (service accounts, etc.).
@@ -67,8 +68,8 @@ class Settings
         $merged = array_merge($current, [
             'enabled' => isset($payload['enabled']) ? (bool) $payload['enabled'] : $current['enabled'],
             'window_seconds' => isset($payload['window_seconds']) ? max(10, min(3600, (int) $payload['window_seconds'])) : $current['window_seconds'],
-            'error_threshold' => isset($payload['error_threshold']) ? max(1, min(1000, (int) $payload['error_threshold'])) : $current['error_threshold'],
-            'route_breadth_threshold' => isset($payload['route_breadth_threshold']) ? max(1, min(1000, (int) $payload['route_breadth_threshold'])) : $current['route_breadth_threshold'],
+            'error_threshold' => isset($payload['error_threshold']) ? max(1, min(Store::MAX_STORED_ERROR_PATHS, (int) $payload['error_threshold'])) : $current['error_threshold'],
+            'route_breadth_threshold' => isset($payload['route_breadth_threshold']) ? max(1, min(Store::MAX_STORED_ROUTES, (int) $payload['route_breadth_threshold'])) : $current['route_breadth_threshold'],
             'exempt_roles' => isset($payload['exempt_roles']) && is_array($payload['exempt_roles'])
                 ? array_values(array_filter(array_map('sanitize_key', $payload['exempt_roles'])))
                 : $current['exempt_roles'],

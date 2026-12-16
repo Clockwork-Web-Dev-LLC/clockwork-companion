@@ -11,7 +11,7 @@ namespace ClockworkCompanion\AbuseDetector;
  */
 class Schema
 {
-    public const SCHEMA_VERSION = 1;
+    public const SCHEMA_VERSION = 2;
 
     public const VERSION_OPTION = 'clockwork_companion_abuse_detector_schema_version';
 
@@ -48,6 +48,7 @@ class Schema
             user_id BIGINT UNSIGNED NOT NULL,
             error_count INT UNSIGNED NOT NULL DEFAULT 0,
             routes_seen TEXT NULL,
+            error_paths MEDIUMTEXT NULL,
             window_start DATETIME NULL,
             flagged_at DATETIME NULL,
             flagged_reason TEXT NULL,

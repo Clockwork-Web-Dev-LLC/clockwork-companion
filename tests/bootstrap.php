@@ -571,6 +571,9 @@ if (! class_exists('WP_REST_Response')) {
 
         public function get_data(): mixed { return $this->data; }
         public function get_status(): int { return $this->status; }
+        protected ?string $matchedRoute = null;
+        public function set_matched_route(string $route): void { $this->matchedRoute = $route; }
+        public function get_matched_route(): ?string { return $this->matchedRoute; }
         public function header(string $key, string $value, bool $replace = true): void { $this->headers[$key] = $value; }
         /** @return array<string, string> */
         public function get_headers(): array { return $this->headers; }

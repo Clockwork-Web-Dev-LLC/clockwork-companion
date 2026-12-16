@@ -10,11 +10,13 @@ use WP_User;
  *
  * Bucket: the authenticated user ID. Two independent signals are tracked
  * within the same window and either one can trigger a flag:
- *  - error_count: REST responses with status 401/403/404 — failed auth,
- *    forbidden, or probing routes/resources that don't exist.
+ *  - error_count: distinct URLs answered with 401/403/404 — forbidden, or
+ *    probing routes/resources that don't exist. Retrying one failing URL
+ *    counts once: that is a broken widget or a stale tab, not a scan.
  *  - routes_seen: distinct REST route *patterns* hit (not literal URLs, so
  *    /groups/123/members and /groups/456/members count as one route) — the
- *    endpoint-breadth/scanning signal.
+ *    endpoint-breadth/scanning signal. Weak on its own: starting a mobile app
+ *    or opening the block editor hits a dozen or more within seconds.
  *
  * Once flagged, a user's row is left untouched (flag is sticky) so the
  * evidence survives until an admin explicitly resets it; recordRequest()
@@ -28,13 +30,19 @@ class Store
     public const PRUNE_HOOK = 'clockwork_abuse_detector_prune';
 
     /** Routes kept per user, newest activity last; bounds row size under a sustained scan. */
-    private const MAX_STORED_ROUTES = 200;
+    public const MAX_STORED_ROUTES = 200;
+
+    /** Failing URLs kept per user; also the highest usable error_threshold. */
+    public const MAX_STORED_ERROR_PATHS = 200;
 
     /**
      * Records one authenticated REST response and flags the user if either
      * threshold is crossed. No-ops once a user is already flagged.
+     *
+     * @param string|null $route Registered route pattern, null when the request matched no endpoint.
+     * @param string|null $path  The URL's actual route; defaults to $route.
      */
-    public static function recordRequest(int $userId, string $route, int $statusCode): void
+    public static function recordRequest(int $userId, ?string $route, int $statusCode, ?string $path = null): void
     {
         global $wpdb;
         $table = Schema::tableName();
@@ -45,7 +53,7 @@ class Store
 
         $wpdb->suppress_errors(true);
         $row = $wpdb->get_row($wpdb->prepare(
-            "SELECT error_count, routes_seen, window_start, flagged_at FROM `{$table}` WHERE user_id = %d LIMIT 1",
+            "SELECT routes_seen, error_paths, window_start, flagged_at FROM `{$table}` WHERE user_id = %d LIMIT 1",
             $userId
         ), ARRAY_A);
         $wpdb->suppress_errors(false);
@@ -57,38 +65,33 @@ class Store
         $windowStart = is_array($row) ? (string) ($row['window_start'] ?? '') : '';
         $windowExpired = $windowStart === '' || $windowStart < $windowCutoff;
 
-        $errorCount = $windowExpired ? 0 : (int) ($row['error_count'] ?? 0);
-        $routes = [];
-        if (! $windowExpired && is_array($row) && ! empty($row['routes_seen'])) {
-            $decoded = json_decode((string) $row['routes_seen'], true);
-            $routes = is_array($decoded) ? array_values(array_filter($decoded, 'is_string')) : [];
-        }
+        $routes = $windowExpired ? [] : self::decodeList($row['routes_seen'] ?? null);
+        $errorPaths = $windowExpired ? [] : self::decodeList($row['error_paths'] ?? null);
 
+        if ($route !== null) {
+            $routes = self::addDistinct($routes, $route, self::MAX_STORED_ROUTES);
+        }
         if (in_array($statusCode, [401, 403, 404], true)) {
-            $errorCount++;
+            $errorPaths = self::addDistinct($errorPaths, (string) ($path ?? $route), self::MAX_STORED_ERROR_PATHS);
         }
-
-        if (! in_array($route, $routes, true)) {
-            $routes[] = $route;
-            if (count($routes) > self::MAX_STORED_ROUTES) {
-                $routes = array_slice($routes, -self::MAX_STORED_ROUTES);
-            }
-        }
+        $errorCount = count($errorPaths);
 
         $newWindowStart = $windowExpired ? $now : $windowStart;
 
         $wpdb->suppress_errors(true);
         $wpdb->query($wpdb->prepare(
-            "INSERT INTO `{$table}` (user_id, error_count, routes_seen, window_start, created_at, updated_at)
-             VALUES (%d, %d, %s, %s, %s, %s)
+            "INSERT INTO `{$table}` (user_id, error_count, routes_seen, error_paths, window_start, created_at, updated_at)
+             VALUES (%d, %d, %s, %s, %s, %s, %s)
              ON DUPLICATE KEY UPDATE
                  error_count = VALUES(error_count),
                  routes_seen = VALUES(routes_seen),
+                 error_paths = VALUES(error_paths),
                  window_start = VALUES(window_start),
                  updated_at = VALUES(updated_at)",
             $userId,
             $errorCount,
             wp_json_encode($routes),
+            wp_json_encode($errorPaths),
             $newWindowStart,
             $now,
             $now
@@ -98,16 +101,44 @@ class Store
         self::maybeLazyPrune();
 
         $reasons = [];
-        if ($errorCount >= (int) $settings['error_threshold']) {
+        if ($errorCount >= min(self::MAX_STORED_ERROR_PATHS, (int) $settings['error_threshold'])) {
             $reasons[] = 'error_rate';
         }
-        if (count($routes) >= (int) $settings['route_breadth_threshold']) {
+        if (count($routes) >= min(self::MAX_STORED_ROUTES, (int) $settings['route_breadth_threshold'])) {
             $reasons[] = 'route_breadth';
         }
 
         if (! empty($reasons)) {
-            self::flag($userId, $reasons, $errorCount, $routes, $windowSeconds);
+            self::flag($userId, $reasons, $errorPaths, $routes, $windowSeconds);
         }
+    }
+
+    /**
+     * @param mixed $json
+     * @return list<string>
+     */
+    private static function decodeList($json): array
+    {
+        $decoded = is_string($json) ? json_decode($json, true) : null;
+
+        return is_array($decoded) ? array_values(array_filter($decoded, 'is_string')) : [];
+    }
+
+    /**
+     * @param list<string> $list
+     * @return list<string>
+     */
+    private static function addDistinct(array $list, string $value, int $max): array
+    {
+        if (strlen($value) > 190) {
+            // Keeps rows small while long URLs stay distinguishable.
+            $value = substr((string) preg_replace('/[^\x20-\x7E]/', '?', $value), 0, 150).'#'.md5($value);
+        }
+        if (! in_array($value, $list, true)) {
+            $list[] = $value;
+        }
+
+        return array_slice($list, -$max);
     }
 
     /**
@@ -115,9 +146,10 @@ class Store
      * action other code hooks to act on the account.
      *
      * @param list<string> $reasons
+     * @param list<string> $errorPaths
      * @param list<string> $routes
      */
-    private static function flag(int $userId, array $reasons, int $errorCount, array $routes, int $windowSeconds): void
+    private static function flag(int $userId, array $reasons, array $errorPaths, array $routes, int $windowSeconds): void
     {
         global $wpdb;
         $table = Schema::tableName();
@@ -125,10 +157,11 @@ class Store
 
         $reasonPayload = [
             'reasons' => $reasons,
-            'error_count' => $errorCount,
+            'error_count' => count($errorPaths),
             'route_count' => count($routes),
             'window_seconds' => $windowSeconds,
             'routes' => array_slice($routes, -50),
+            'error_paths' => array_slice($errorPaths, -50),
         ];
 
         $wpdb->suppress_errors(true);
@@ -172,8 +205,12 @@ class Store
          * this to set its own "inactive" user role). Companion's job ends at
          * detecting and recording the abuse.
          *
+         * Before restricting an account, check that `reasons` contains
+         * 'error_rate'. 'route_breadth' alone means "worth a look": legitimate
+         * apps and editors can be broad too.
+         *
          * @param int $userId
-         * @param array{reasons: list<string>, error_count: int, route_count: int, window_seconds: int, routes: list<string>} $reason
+         * @param array{reasons: list<string>, error_count: int, route_count: int, window_seconds: int, routes: list<string>, error_paths: list<string>} $reason
          */
         do_action('clockwork_companion_user_flagged_abusive', $userId, $reasonPayload);
     }

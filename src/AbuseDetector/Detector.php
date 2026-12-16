@@ -3,12 +3,14 @@
 namespace ClockworkCompanion\AbuseDetector;
 
 use ClockworkCompanion\Support\RestRequest;
-use WP_Error;
 use WP_REST_Request;
+use WP_REST_Response;
 
 /**
- * Observes every authenticated REST response and hands it to Store for
- * counting. Never blocks or alters the response — this is detection only;
+ * Observes the REST requests a logged-in client actually sends and hands them
+ * to Store for counting. Requests WordPress makes to itself are not the
+ * user's doing and are skipped: block editor preloads, rest_do_request()
+ * calls from plugins, and `_embed` lookups. Never blocks or alters the response — this is detection only;
  * whatever happens to a flagged account is left to a site-specific
  * consumer of the `clockwork_companion_user_flagged_abusive` action.
  */
@@ -16,16 +18,19 @@ class Detector
 {
     public static function register(): void
     {
-        add_filter('rest_request_after_callbacks', [self::class, 'observe'], 999, 3);
+        // Not rest_request_after_callbacks: that one also fires for every
+        // internal rest_do_request(), and never learns the matched route.
+        add_filter('rest_post_dispatch', [self::class, 'observe'], 999, 3);
     }
 
     /**
      * @param mixed $response
-     * @param array<string, mixed> $handler
+     * @param mixed $server
+     * @return mixed
      */
-    public static function observe($response, $handler, WP_REST_Request $request)
+    public static function observe($response, $server, $request)
     {
-        if (! Settings::enabled()) {
+        if (! $response instanceof WP_REST_Response || ! $request instanceof WP_REST_Request || ! Settings::enabled()) {
             return $response;
         }
 
@@ -34,14 +39,16 @@ class Detector
             return $response;
         }
 
-        $route = is_array($handler) && isset($handler['route']) && is_string($handler['route'])
-            ? $handler['route']
-            : $request->get_route();
+        $dispatched = RestRequest::dispatchedRoute();
+        $path = self::trimRoute((string) $request->get_route());
+        if (! self::sentByClient($dispatched, $path)) {
+            return $response;
+        }
 
         // Never flag activity against Companion's own control-plane routes —
         // checked against the actually-dispatched route, not a URL substring,
         // so nothing can spoof its way to an exemption.
-        if (RestRequest::inNamespace(RestRequest::dispatchedRoute(), [CLOCKWORK_COMPANION_NAMESPACE])) {
+        if (RestRequest::inNamespace($dispatched, [CLOCKWORK_COMPANION_NAMESPACE])) {
             return $response;
         }
 
@@ -49,41 +56,45 @@ class Detector
             return $response;
         }
 
-        $statusCode = self::statusCode($response);
-        if ($statusCode === null) {
-            return $response;
-        }
-
-        Store::recordRequest($userId, $route, $statusCode);
+        $statusCode = (int) $response->get_status();
+        Store::recordRequest($userId, self::routePattern($response, $path, $statusCode), $statusCode, $path);
 
         return $response;
     }
 
     /**
-     * @param mixed $response
+     * True for the request the client made over HTTP, and for each item of a
+     * batch it sent — otherwise a scanner could hide inside one batch call.
      */
-    private static function statusCode($response): ?int
+    private static function sentByClient(?string $dispatched, string $path): bool
     {
-        if ($response instanceof WP_Error) {
-            $data = $response->get_error_data();
-            if (is_array($data) && isset($data['status'])) {
-                return (int) $data['status'];
-            }
-            // Associative array of code => data on multi-error WP_Error.
-            foreach ($response->get_error_codes() as $code) {
-                $codeData = $response->get_error_data($code);
-                if (is_array($codeData) && isset($codeData['status'])) {
-                    return (int) $codeData['status'];
-                }
-            }
-
-            return 500;
+        if ($dispatched === null) {
+            return false; // Not a REST page load, e.g. the editor preloading data.
         }
 
-        if (is_object($response) && method_exists($response, 'get_status')) {
-            return (int) $response->get_status();
+        return strcasecmp($dispatched, $path) === 0
+            || preg_match('#/batch(?:/v\d+)?$#i', $dispatched) === 1;
+    }
+
+    /**
+     * The registered pattern, so /members/1 and /members/2 are one endpoint.
+     * Responses served from a cache carry no matched route: there, numeric
+     * segments are collapsed instead. Null when no endpoint was reached.
+     */
+    private static function routePattern(WP_REST_Response $response, string $path, int $statusCode): ?string
+    {
+        $matched = $response->get_matched_route();
+        if (is_string($matched) && $matched !== '') {
+            return $matched;
         }
 
-        return null;
+        return $statusCode < 400 ? (string) preg_replace('#/\d+(?=/|$)#', '/{id}', $path) : null;
+    }
+
+    private static function trimRoute(string $route): string
+    {
+        $route = rtrim($route, '/');
+
+        return $route === '' ? '/' : $route;
     }
 }

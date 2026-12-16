@@ -126,7 +126,7 @@ class AbuseDetectorTest extends TestCase
         $this->assertFalse($defaults['enabled']);
         $this->assertSame(120, $defaults['window_seconds']);
         $this->assertSame(8, $defaults['error_threshold']);
-        $this->assertSame(12, $defaults['route_breadth_threshold']);
+        $this->assertSame(60, $defaults['route_breadth_threshold']);
         $this->assertSame(['administrator'], $defaults['exempt_roles']);
         $this->assertSame([], $defaults['ignore_user_ids']);
     }
@@ -163,12 +163,12 @@ class AbuseDetectorTest extends TestCase
     {
         Settings::update(['enabled' => true, 'error_threshold' => 3, 'route_breadth_threshold' => 100]);
 
-        Store::recordRequest(42, '/buddyboss/v1/members', 401);
+        Store::recordRequest(42, '/m/(?P<id>\d+)', 401, '/m/1');
         $this->assertFalse(Store::isFlagged(42));
-        Store::recordRequest(42, '/buddyboss/v1/members', 403);
+        Store::recordRequest(42, '/m/(?P<id>\d+)', 403, '/m/2');
         $this->assertFalse(Store::isFlagged(42));
-        Store::recordRequest(42, '/buddyboss/v1/members', 404);
-        $this->assertTrue(Store::isFlagged(42), 'third error response crosses threshold 3');
+        Store::recordRequest(42, '/m/(?P<id>\d+)', 404, '/m/3');
+        $this->assertTrue(Store::isFlagged(42), 'third failing URL crosses threshold 3');
     }
 
     public function testRouteBreadthThresholdFlagsTheUser(): void
@@ -288,15 +288,133 @@ class AbuseDetectorTest extends TestCase
     // Detector
     // ---------------------------------------------------------------------
 
+    /** Sends one HTTP REST request through the detector, as serve_request() would. */
+    private function send(string $path, int $status = 200, ?string $pattern = null, ?string $dispatched = null): WP_REST_Response
+    {
+        $GLOBALS['wp'] = (object) ['query_vars' => ['rest_route' => $dispatched ?? $path]];
+        $response = new WP_REST_Response(null, $status);
+        if ($pattern !== null) {
+            $response->set_matched_route($pattern);
+        }
+
+        $this->assertSame($response, Detector::observe($response, null, new WP_REST_Request('GET', $path)), 'the response is passed through unchanged');
+
+        return $response;
+    }
+
+    private function logIn(int $userId): void
+    {
+        $GLOBALS['wp_test_current_user'] = new WP_User('m@example.com', $userId, 'm', ['subscriber']);
+    }
+
+    public function testRegistersOnTheFilterThatSkipsInternalRequests(): void
+    {
+        Detector::register();
+
+        $this->assertArrayHasKey('rest_post_dispatch', $GLOBALS['wp_test_filters']);
+        $this->assertArrayNotHasKey('rest_request_after_callbacks', $GLOBALS['wp_test_filters']);
+    }
+
     public function testObserveDoesNothingUntilEnabled(): void
     {
-        $GLOBALS['wp_test_current_user'] = new WP_User('m@example.com', 3, 'm', ['subscriber']);
-        $response = new WP_REST_Response(null, 404);
+        $this->logIn(3);
+        $this->send('/buddyboss/v1/members', 404);
 
-        $result = Detector::observe($response, ['route' => '/buddyboss/v1/members'], new WP_REST_Request('GET', '/buddyboss/v1/members'));
+        $this->assertSame([], $this->db->rows);
+    }
 
-        $this->assertSame($response, $result);
+    /** Opening many profiles is one endpoint, with or without a matched route (cached response). */
+    public function testBrowsingManyItemsOfOneEndpointIsNotBreadth(): void
+    {
+        Settings::update(['enabled' => true, 'route_breadth_threshold' => 3]);
+        $this->logIn(3);
+
+        for ($i = 1; $i <= 30; $i++) {
+            $this->send("/buddyboss/v1/members/{$i}", 200, '/buddyboss/v1/members/(?P<id>[\d]+)');
+            $this->send("/buddyboss/v1/groups/{$i}/detail");
+        }
+
         $this->assertFalse(Store::isFlagged(3));
+        $this->assertSame(
+            ['/buddyboss/v1/members/(?P<id>[\d]+)', '/buddyboss/v1/groups/{id}/detail'],
+            json_decode($this->db->rows[3]['routes_seen'], true)
+        );
+    }
+
+    /** The mobile app start that locked out 13 community.gadoe.org accounts. */
+    public function testStartingTheMobileAppDoesNotFlagWithDefaultThresholds(): void
+    {
+        Settings::update(['enabled' => true]);
+        $this->logIn(3);
+
+        foreach ([
+            '/buddyboss-app/auth/v2/jwt/login', '/buddyboss-app/core/v1/settings/85a6a1', '/buddyboss/v1/settings',
+            '/buddyboss-app/core/v1/menu/85a6a1', '/buddyboss-app/core/v1/url-details', '/buddyboss/v1/pusher/data',
+            '/buddyboss/v1/members/me/permissions', '/wp/v2/pages', '/wp/v2/app_pages/28312', '/buddyboss/v1/members/3',
+            '/wp/v2/users/3', '/buddyboss/v1/activity', '/buddyboss/v1/notifications', '/buddyboss-app/v1/batch',
+        ] as $path) {
+            $this->send($path, 200, null, '/buddyboss-app/v1/batch');
+        }
+
+        $this->assertCount(14, json_decode($this->db->rows[3]['routes_seen'], true));
+        $this->assertFalse(Store::isFlagged(3));
+    }
+
+    /** Block editor preloads run while a wp-admin page renders: no REST request was made. */
+    public function testPreloadsAndInternalRequestsAreNotCounted(): void
+    {
+        Settings::update(['enabled' => true, 'error_threshold' => 1, 'route_breadth_threshold' => 1]);
+        $this->logIn(3);
+
+        $GLOBALS['wp'] = (object) ['query_vars' => []];
+        Detector::observe(new WP_REST_Response(null, 403), null, new WP_REST_Request('GET', '/wp/v2/settings'));
+
+        // `_embed` lookup made while serving another route.
+        $this->send('/wp/v2/users/9', 403, null, '/wp/v2/posts');
+
+        $this->assertSame([], $this->db->rows);
+    }
+
+    public function testRetryingOneFailingUrlNeverFlags(): void
+    {
+        Settings::update(['enabled' => true]);
+        $this->logIn(3);
+
+        for ($i = 0; $i < 50; $i++) {
+            $this->send('/buddyboss/v1/notifications', 403);
+        }
+
+        $this->assertFalse(Store::isFlagged(3));
+        $this->assertSame(1, $this->db->rows[3]['error_count']);
+    }
+
+    public function testScanningIdsIsStillFlaggedWithItsEvidence(): void
+    {
+        Settings::update(['enabled' => true]);
+        $this->logIn(3);
+
+        for ($i = 1; $i <= 8; $i++) {
+            $this->assertFalse(Store::isFlagged(3));
+            $this->send("/buddyboss/v1/groups/{$i}/members", 403, '/buddyboss/v1/groups/(?P<id>[\d]+)/members');
+        }
+
+        $this->assertTrue(Store::isFlagged(3));
+        $reason = $GLOBALS['wp_test_did_actions']['clockwork_companion_user_flagged_abusive'][0][1];
+        $this->assertSame(['error_rate'], $reason['reasons']);
+        $this->assertSame(8, $reason['error_count']);
+        $this->assertContains('/buddyboss/v1/groups/8/members', $reason['error_paths']);
+    }
+
+    public function testProbingMissingRoutesInsideABatchIsFlagged(): void
+    {
+        Settings::update(['enabled' => true]);
+        $this->logIn(3);
+
+        for ($i = 1; $i <= 8; $i++) {
+            $this->send("/some-plugin/v{$i}/export", 404, null, '/batch/v1');
+        }
+
+        $this->assertTrue(Store::isFlagged(3));
     }
 
     public function testObserveIgnoresUnauthenticatedRequests(): void
@@ -304,7 +422,7 @@ class AbuseDetectorTest extends TestCase
         Settings::update(['enabled' => true, 'error_threshold' => 1]);
         $GLOBALS['wp_test_current_user'] = null;
 
-        Detector::observe(new WP_REST_Response(null, 401), ['route' => '/buddyboss/v1/members'], new WP_REST_Request('GET', '/buddyboss/v1/members'));
+        $this->send('/buddyboss/v1/members', 401);
 
         $this->assertFalse(Store::isFlagged(0));
         $this->assertSame([], $this->db->rows);
@@ -314,9 +432,7 @@ class AbuseDetectorTest extends TestCase
     {
         Settings::update(['enabled' => true, 'error_threshold' => 1]);
         $GLOBALS['wp_test_current_user'] = new WP_User('m@example.com', 3, 'm', ['subscriber']);
-        $GLOBALS['wp'] = (object) ['query_vars' => ['rest_route' => '/clockwork/v1/health']];
-
-        Detector::observe(new WP_Error('rest_forbidden', '', ['status' => 403]), ['route' => '/clockwork/v1/health'], new WP_REST_Request('GET', '/clockwork/v1/health'));
+        $this->send('/clockwork/v1/health', 403);
 
         $this->assertFalse(Store::isFlagged(3));
         $this->assertSame([], $this->db->rows);
@@ -330,21 +446,9 @@ class AbuseDetectorTest extends TestCase
 
         foreach ([1, 8] as $userId) {
             $GLOBALS['wp_test_current_user'] = $GLOBALS['wp_test_users'][$userId];
-            Detector::observe(new WP_REST_Response(null, 404), ['route' => '/buddyboss/v1/members'], new WP_REST_Request('GET', '/buddyboss/v1/members'));
+            $this->send('/buddyboss/v1/members', 404);
             $this->assertFalse(Store::isFlagged($userId));
         }
-    }
-
-    public function testObserveReadsStatusFromWpErrorAndFlagsOnThreshold(): void
-    {
-        Settings::update(['enabled' => true, 'error_threshold' => 1, 'route_breadth_threshold' => 100]);
-        $GLOBALS['wp_test_current_user'] = new WP_User('m@example.com', 4, 'm', ['subscriber']);
-
-        $error = new WP_Error('rest_forbidden', 'nope', ['status' => 403]);
-        $result = Detector::observe($error, ['route' => '/buddyboss/v1/members'], new WP_REST_Request('GET', '/buddyboss/v1/members'));
-
-        $this->assertSame($error, $result, 'the response itself is passed through unchanged');
-        $this->assertTrue(Store::isFlagged(4));
     }
 
     public function testObserveIgnores2xxResponsesForTheErrorSignal(): void
@@ -352,7 +456,7 @@ class AbuseDetectorTest extends TestCase
         Settings::update(['enabled' => true, 'error_threshold' => 1, 'route_breadth_threshold' => 100]);
         $GLOBALS['wp_test_current_user'] = new WP_User('m@example.com', 6, 'm', ['subscriber']);
 
-        Detector::observe(new WP_REST_Response(['ok' => true], 200), ['route' => '/buddyboss/v1/members'], new WP_REST_Request('GET', '/buddyboss/v1/members'));
+        $this->send('/buddyboss/v1/members', 200);
 
         $this->assertFalse(Store::isFlagged(6));
     }
@@ -380,7 +484,7 @@ class AbuseDetectorTest extends TestCase
     {
         Settings::update(['enabled' => true, 'error_threshold' => 1, 'route_breadth_threshold' => 100]);
         $GLOBALS['wp_test_current_user'] = new WP_User('flagged@example.com', 5, 'flagged', ['subscriber']);
-        Detector::observe(new WP_REST_Response(null, 404), ['route' => '/buddyboss/v1/members'], new WP_REST_Request('GET', '/buddyboss/v1/members'));
+        $this->send('/buddyboss/v1/members', 404);
         $this->assertTrue(Store::isFlagged(5));
 
         $_POST = ['user_id' => '5'];
