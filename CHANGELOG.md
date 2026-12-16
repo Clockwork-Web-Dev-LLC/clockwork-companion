@@ -4,6 +4,9 @@ Versions track `CLOCKWORK_COMPANION_VERSION` in `clockwork-companion.php`. Earli
 
 ## [Unreleased]
 
+
+## 1.46.4 — 2026-12-16
+
 ### Fixed
 - **Suspicious activity monitor flagged real users (`AbuseDetector\*`)**: on community.gadoe.org all 18 flags were false positives (13 from starting the BuddyBoss app, 5 from opening the block editor), and the site's own code deactivated those accounts.
   - Endpoints are now counted by registered route pattern, as documented. The old code read a field WordPress never sets and fell back to the URL, so every profile or group opened counted as a new endpoint.
