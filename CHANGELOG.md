@@ -5,6 +5,14 @@ Versions track `CLOCKWORK_COMPANION_VERSION` in `clockwork-companion.php`. Earli
 ## [Unreleased]
 
 
+## 1.46.5 — 2026-12-21
+
+### Fixed
+- **Available updates disappeared on sites with a persistent object cache (`TransientRefresher`)**: after the admin-ajax loopback refreshed the update lists, the refresher deleted `update_plugins` and `update_themes` from the `site-transient` cache group. With a Memcached or Redis drop-in (Pressable, for example) site transients live only in the object cache, so this deleted the lists it had just refreshed. `/plugins` and `/snapshot` then reported zero available updates, and each later refresh did the same, so Clockwork showed these sites as up to date. The same happened after updates run through `Runner` and `ThemeUpdateRoute`.
+  - With a persistent object cache the refresher now re-reads both lists from the shared cache (`wp_cache_get(..., true)`) instead of deleting them, which also replaces any stale copy the current request is holding.
+  - Without one, the cached copies are still dropped as before, so the next read comes from the database.
+
+
 ## 1.46.4 — 2026-12-16
 
 ### Fixed
