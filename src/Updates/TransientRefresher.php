@@ -112,15 +112,48 @@ class TransientRefresher
             return;
         }
 
+        self::dropStaleLocalCopies();
+        // Soft-fail: ignore errors. Caller falls back to whatever WP cron
+        // last cached. Worst case we keep the existing behavior (premium
+        // plugin updates invisible).
+    }
+
+    /**
+     * Make this request see the update lists the loopback just wrote,
+     * without destroying them.
+     *
+     * With a persistent object cache (Memcached/Redis drop-in, as on
+     * Pressable), site transients live ONLY in the object cache. Deleting
+     * `update_plugins` / `update_themes` there deletes the freshly refreshed
+     * lists themselves, so the caller then reads nothing and reports zero
+     * available updates, and every later refresh repeats it. Instead, force
+     * a re-read from the shared cache, which replaces the stale copy this
+     * request may already hold in its local runtime cache.
+     *
+     * Without a persistent object cache, site transients are stored as
+     * options and the object cache is per-request only, so dropping the
+     * cached copies (as before) is safe and makes the next read go to the
+     * database.
+     */
+    private static function dropStaleLocalCopies(): void
+    {
+        $persistent = function_exists('wp_using_ext_object_cache') && wp_using_ext_object_cache();
+
+        if ($persistent) {
+            if (function_exists('wp_cache_get')) {
+                wp_cache_get('update_plugins', 'site-transient', true);
+                wp_cache_get('update_themes', 'site-transient', true);
+            }
+
+            return;
+        }
+
         if (function_exists('wp_cache_delete')) {
             wp_cache_delete('update_plugins', 'site-transient');
             wp_cache_delete('update_themes', 'site-transient');
             wp_cache_delete('alloptions', 'options');
             wp_cache_delete('notoptions', 'options');
         }
-        // Soft-fail: ignore errors. Caller falls back to whatever WP cron
-        // last cached. Worst case we keep the existing behavior (premium
-        // plugin updates invisible).
     }
 
     /**
