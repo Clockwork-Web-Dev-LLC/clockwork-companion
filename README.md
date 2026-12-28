@@ -163,6 +163,7 @@ All optional; define them in `wp-config.php`.
 | `CLOCKWORK_COMPANION_TRUSTED_PROXIES` | Comma-separated IPs, CIDRs, `cloudflare`, `private`: peers whose forwarding headers are trusted. |
 | `CLOCKWORK_COMPANION_TRUST_PROXY` | Legacy switch: with no trusted-proxy list, trust Cloudflare's ranges and private peers. Control's `clockwork:ensure-companion-trust-proxy` writes it on care-plan sites. |
 | `CLOCKWORK_GATEKEEPER_DISABLE` | Turns Gatekeeper enforcement off on this server, whatever the stored policy says. |
+| `CLOCKWORK_GATEKEEPER_SITE_ADMINS` | Shows the Gatekeeper page to the site's own administrators too. They can view it and lift lockouts; the policy and clearing the log stay agency-only. |
 | `CLOCKWORK_2FA_DISABLE` | Rescue switch: skips the 2FA login challenge and the enrolment nudge. |
 | `CLOCKWORK_2FA_REQUIRE_ALL` | Require 2FA for every administrator instead of per user (also the `clockwork_companion_2fa_require_all` filter). |
 | `CLOCKWORK_2FA_GRACE_DAYS` | Grace period, in days, before required 2FA locks wp-admin (default 30; filter `clockwork_companion_2fa_grace_days`). |

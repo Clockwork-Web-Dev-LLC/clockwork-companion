@@ -14,7 +14,10 @@ use ClockworkCompanion\Gatekeeper\Store as GatekeeperStore;
  * with unlock buttons, and the policy.
  *
  * Agency users only (Menu::currentUserIsAgency()), on top of manage_options:
- * the page shows other visitors' IP addresses and can lift lockouts. It is
+ * the page shows other visitors' IP addresses and can lift lockouts. A site
+ * can open it to its own administrators with CLOCKWORK_GATEKEEPER_SITE_ADMINS:
+ * they can view it and lift lockouts, but the policy form and clearing the
+ * log stay agency-only. It is
  * also where the one setting Clockwork does not push, Trusted Proxies, is
  * set — the other fields are overwritten by the next push from Clockwork,
  * which the page says next to the form.
@@ -23,9 +26,33 @@ class GatekeeperPage
 {
     public const SLUG = 'clockwork-gatekeeper';
 
+    /** May view the page and lift lockouts. */
     public static function canAccess(): bool
     {
+        return self::canManage() || self::isAllowedSiteAdmin();
+    }
+
+    /** May also change the policy and clear the log. */
+    public static function canManage(): bool
+    {
         return current_user_can(Menu::CAPABILITY) && Menu::currentUserIsAgency();
+    }
+
+    /**
+     * Checks the administrator role, not just manage_options, so a support
+     * or plugin role that carries the capability is not let in too.
+     */
+    private static function isAllowedSiteAdmin(): bool
+    {
+        if (! defined('CLOCKWORK_GATEKEEPER_SITE_ADMINS') || ! constant('CLOCKWORK_GATEKEEPER_SITE_ADMINS')) {
+            return false;
+        }
+
+        $user = wp_get_current_user();
+
+        return current_user_can(Menu::CAPABILITY)
+            && $user instanceof \WP_User
+            && in_array('administrator', (array) $user->roles, true);
     }
 
     public static function render(): void
@@ -39,6 +66,7 @@ class GatekeeperPage
 
     public static function renderBody(): void
     {
+        $canManage = self::canManage();
         $settings = GatekeeperSettings::get();
         $lockouts = GatekeeperStore::activeLockouts();
         $saved = isset($_GET['saved']) && $_GET['saved'] === '1';
@@ -78,7 +106,7 @@ class GatekeeperPage
         );
         ?>
 
-        <?php if ($clientIsPrivatePeer) : ?>
+        <?php if ($canManage && $clientIsPrivatePeer) : ?>
             <div class="notice notice-warning" style="margin:0 0 20px;">
                 <p><strong>Gatekeeper is not protecting this site</strong></p>
                 <p><?php echo esc_html(sprintf(
@@ -86,7 +114,7 @@ class GatekeeperPage
                     $client['ip']
                 )); ?></p>
             </div>
-        <?php elseif ($clientIsUntrustedCdn) : ?>
+        <?php elseif ($canManage && $clientIsUntrustedCdn) : ?>
             <div class="notice notice-warning" style="margin:0 0 20px;">
                 <p><strong>Requests arrive from Cloudflare</strong></p>
                 <p><?php echo esc_html(sprintf(
@@ -196,7 +224,7 @@ class GatekeeperPage
                             <a href="<?php echo esc_url(add_query_arg(['page' => self::SLUG], admin_url('admin.php'))); ?>" class="button">Reset</a>
                         <?php endif; ?>
                     </form>
-                    <?php if ($logTotal > 0 || $logStats['last_30d'] > 0) : ?>
+                    <?php if ($canManage && ($logTotal > 0 || $logStats['last_30d'] > 0)) : ?>
                         <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" onsubmit="return confirm('Clear the Gatekeeper lockout log? Active lockouts will remain in place.');">
                             <?php wp_nonce_field('clockwork_gatekeeper_clear_log'); ?>
                             <input type="hidden" name="action" value="clockwork_gatekeeper_clear_log" />
@@ -264,6 +292,11 @@ class GatekeeperPage
             </div>
         </div>
 
+        <?php
+        if (! $canManage) {
+            return;
+        }
+        ?>
         <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" class="clockwork-card" style="max-width:960px;">
             <?php wp_nonce_field('clockwork_gatekeeper_save'); ?>
             <input type="hidden" name="action" value="clockwork_gatekeeper_save_settings" />
@@ -321,7 +354,7 @@ class GatekeeperPage
 
     public static function handleSave(): void
     {
-        if (! self::canAccess()) {
+        if (! self::canManage()) {
             wp_die('Unauthorized', 403);
         }
 
@@ -379,7 +412,7 @@ class GatekeeperPage
 
     public static function handleClearLog(): void
     {
-        if (! self::canAccess()) {
+        if (! self::canManage()) {
             wp_die('Unauthorized', 403);
         }
 
