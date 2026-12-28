@@ -192,6 +192,7 @@ class TwoFactorPage
 
     private static function renderMigrationBanner(int $userId): void
     {
+        $builtIn = WflsMigrator::isBuiltInActive();
         $wflsActive = WflsMigrator::isWflsActive();
         ?>
         <style>
@@ -210,7 +211,14 @@ class TwoFactorPage
                 vertical-align: middle;
             }
         </style>
-        <?php if ($wflsActive) : ?>
+        <?php if ($builtIn) : ?>
+            <div style="border-left:4px solid #00753d;background:#f0fdf4;padding:12px 16px;margin-bottom:12px;">
+                <p style="margin:0 0 6px;"><strong>Wordfence is protecting this account with two-factor.</strong></p>
+                <p style="margin:0;">There's nothing you need to do. You can manage your setup in Wordfence → Login Security.</p>
+            </div>
+            <p style="color:#50575e;">If you'd rather use Clockwork for two-factor, you can move your setup here. The entry
+               already in your authenticator app keeps working, and you'll get a fresh set of backup codes.</p>
+        <?php elseif ($wflsActive) : ?>
             <div style="border-left:4px solid #dba617;background:#fcf9e8;padding:12px 16px;margin-bottom:12px;">
                 <p style="margin:0 0 6px;"><strong>Wordfence Login Security is protecting this account today</strong> — but Wordfence is discontinuing that plugin.</p>
                 <p style="margin:0;">Migrate your setup to Clockwork now: the entry already in your authenticator app
@@ -220,12 +228,22 @@ class TwoFactorPage
             </div>
         <?php else : ?>
             <div style="border-left:4px solid #d63638;background:#fcf0f1;padding:12px 16px;margin-bottom:12px;">
-                <p style="margin:0 0 6px;"><strong>Wordfence Login Security has been removed, and with it your two-factor prompt.</strong></p>
+                <p style="margin:0 0 6px;"><strong>Wordfence is no longer asking for your two-factor code at sign-in.</strong></p>
                 <p style="margin:0;">Your setup is still in the database — migrate it now and the entry already in
                    your authenticator app starts protecting your sign-ins again immediately.</p>
             </div>
         <?php endif; ?>
-        <?php self::actionForm('migrate', 'Migrate my two-factor setup', 'button button-primary', '', 'Migrating…'); ?>
+        <?php
+        if ($builtIn) {
+            // No "from scratch" link: it would leave the Wordfence setup in
+            // place too, and sign-in would ask for two codes.
+            self::actionForm('migrate', 'Move my setup to Clockwork', 'button', '', 'Moving…');
+
+            return;
+        }
+
+        self::actionForm('migrate', 'Migrate my two-factor setup', 'button button-primary', '', 'Migrating…');
+        ?>
         <p style="color:#787c82;font-size:12px;margin-top:10px;">
             Prefer a clean start? <?php self::actionLink('begin', 'Set up from scratch instead'); ?> — you'll scan a new QR code.
         </p>
@@ -344,9 +362,13 @@ class TwoFactorPage
                     if (UserSettings::isEnabled($u->ID)) {
                         $pill = '<span style="color:#00753d;font-weight:600;">Clockwork 2FA</span>';
                     } elseif (WflsMigrator::hasMigratable($u->ID)) {
-                        $pill = WflsMigrator::isWflsActive()
-                            ? '<span style="color:#996800;font-weight:600;">Wordfence (needs migration)</span>'
-                            : '<span style="color:#d63638;font-weight:600;">Wordfence — gate is OFF, migrate now</span>';
+                        if (WflsMigrator::isBuiltInActive()) {
+                            $pill = '<span style="color:#00753d;font-weight:600;">Wordfence 2FA</span>';
+                        } elseif (WflsMigrator::isWflsActive()) {
+                            $pill = '<span style="color:#996800;font-weight:600;">Wordfence (needs migration)</span>';
+                        } else {
+                            $pill = '<span style="color:#d63638;font-weight:600;">Wordfence — gate is OFF, migrate now</span>';
+                        }
                     } elseif (EnrollmentNudge::isExplicitlyRequired($u->ID)) {
                         $pill = '<span style="color:#d63638;font-weight:600;">Required — not yet enrolled</span>';
                     } else {
@@ -363,7 +385,7 @@ class TwoFactorPage
                 <?php endforeach; ?>
                 </tbody>
             </table>
-            <?php if (WflsMigrator::isWflsActive() && ! WflsMigrator::readyToRemove()) : ?>
+            <?php if (WflsMigrator::isWflsActive() && ! WflsMigrator::isBuiltInActive() && ! WflsMigrator::readyToRemove()) : ?>
                 <p style="color:#787c82;font-size:12px;margin-top:10px;">
                     <?php $remaining = WflsMigrator::remainingUnmigratedCount(); ?>
                     <?php echo (int) $remaining; ?> account<?php echo $remaining === 1 ? '' : 's'; ?> still

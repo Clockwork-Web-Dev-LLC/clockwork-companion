@@ -22,7 +22,7 @@ use WP_REST_Response;
  *     "ok": true,
  *     "gate_disabled": false,            // CLOCKWORK_2FA_DISABLE hatch
  *     "wfls_present": true,              // plugin or leftover data found
- *     "wfls_active": true,               // plugin currently active
+ *     "wfls_active": true,               // Wordfence is enforcing it (standalone or full plugin)
  *     "users": [
  *       {
  *         "id": 1,
@@ -37,8 +37,8 @@ use WP_REST_Response;
  *     "counts": { "enrolled": 1, "wfls_only": 1, "unprotected": 0, "total": 2 }
  *   }
  *
- * "wfls" state means the user's 2FA lives in Wordfence Login Security and
- * needs migrating; when wfls_active=false those users have NO working
+ * "wfls" state means the user's 2FA lives in Wordfence (the standalone Login
+ * Security plugin or the module inside the full plugin); when wfls_active=false those users have NO working
  * login gate despite thinking they do — the monitoring app should treat
  * that as urgent.
  *

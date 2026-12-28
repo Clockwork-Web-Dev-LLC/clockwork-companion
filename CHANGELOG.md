@@ -4,6 +4,11 @@ Versions track `CLOCKWORK_COMPANION_VERSION` in `clockwork-companion.php`. Earli
 
 ## [Unreleased]
 
+### Fixed
+- **2FA page wrongly said Wordfence two-factor was gone (`TwoFactor\WflsMigrator`, `TwoFactorPage`)**: on sites running the full Wordfence plugin (seen on community.gadoe.org), Companion only looked for the standalone Wordfence Login Security plugin, so it told protected users their two-factor prompt had been removed and to migrate. The login security module inside the full plugin now counts as active, provided its two-factor setting is on.
+  - Those users now see that Wordfence is protecting the account and that nothing is needed; moving to Clockwork is optional.
+  - Team Status shows "Wordfence 2FA" for them instead of "gate is OFF, migrate now".
+  - `GET /two-factor` and `/snapshot` now report `wfls_active: true` on these sites.
 
 ## 1.47.0 — 2026-12-28
 
