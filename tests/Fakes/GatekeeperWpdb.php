@@ -53,6 +53,9 @@ class GatekeeperWpdb
     /** @var array<string, array<string, array<string, mixed>>> table => ip => row */
     public array $lockoutTables = ['wp_clockwork_lockouts' => []];
 
+    /** @var array<string, list<array<string, mixed>>> table => list of log rows */
+    public array $logTables = ['wp_clockwork_lockout_log' => []];
+
     /** Simulate a database without LAST_INSERT_ID(expr) support. */
     public bool $rejectLastInsertId = false;
 
@@ -60,6 +63,8 @@ class GatekeeperWpdb
     private array $prepared = [];
 
     private int $nextId = 1;
+
+    private int $nextLogId = 1;
 
     public function get_blog_prefix(?int $blogId = null): string
     {
@@ -70,6 +75,26 @@ class GatekeeperWpdb
     public function rows(string $table = 'wp_clockwork_lockouts'): array
     {
         return $this->lockoutTables[$table] ?? [];
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function logRows(string $table = 'wp_clockwork_lockout_log'): array
+    {
+        return $this->logTables[$table] ?? [];
+    }
+
+    public function insert(string $table, array $data, array|string $format = []): int|false
+    {
+        if (! str_ends_with($table, 'clockwork_lockout_log')) {
+            return $this->inner->insert($table, $data, $format);
+        }
+        $this->logTables[$table] ??= [];
+        $row = array_merge(['id' => $this->nextLogId++], $data);
+        $this->logTables[$table][] = $row;
+        $this->insert_id = (int) $row['id'];
+        $this->rows_affected = 1;
+
+        return 1;
     }
 
     public function prepare(string $query, mixed ...$args): string
@@ -86,9 +111,14 @@ class GatekeeperWpdb
         [$template, $args] = $this->prepared[$query] ?? [$query, []];
 
         if (preg_match('/^DROP TABLE IF EXISTS `([^`]+)`/', $query, $m)) {
-            unset($this->lockoutTables[$m[1]]);
+            unset($this->lockoutTables[$m[1]], $this->logTables[$m[1]]);
 
             return 1;
+        }
+
+        $logTable = $this->logTableIn($template);
+        if ($logTable !== null) {
+            return $this->queryLog($logTable, $template, $args);
         }
 
         $table = $this->tableIn($template);
@@ -206,6 +236,13 @@ class GatekeeperWpdb
             return isset($this->lockoutTables[$name]) ? $name : null;
         }
 
+        $logTable = $this->logTableIn($template);
+        if ($logTable !== null) {
+            $rows = $this->filterLogRows($this->logTables[$logTable] ?? [], $template, $args);
+
+            return count($rows);
+        }
+
         $table = $this->tableIn($template);
         if ($table === null) {
             return $this->inner->get_var($query, $x, $y);
@@ -228,9 +265,47 @@ class GatekeeperWpdb
     public function get_row(?string $query = null, string $output = 'ARRAY_A', int $y = 0): mixed
     {
         [$template, $args] = $this->prepared[(string) $query] ?? [(string) $query, []];
+        $logTable = $this->logTableIn($template);
+        if ($logTable !== null && str_contains($template, 'blocked_retries_24h')) {
+            [$cut24h, $cut7d, $cut30d] = $args;
+            $l24 = $l7 = $l30 = $retries24 = 0;
+            foreach ($this->logTables[$logTable] ?? [] as $r) {
+                $ts = (string) ($r['locked_at'] ?? '');
+                if ($ts >= $cut24h) {
+                    $l24++;
+                    $retries24 += (int) ($r['blocked_attempts'] ?? 0);
+                }
+                if ($ts >= $cut7d) {
+                    $l7++;
+                }
+                if ($ts >= $cut30d) {
+                    $l30++;
+                }
+            }
+
+            return [
+                'last_24h' => $l24,
+                'last_7d' => $l7,
+                'last_30d' => $l30,
+                'blocked_retries_24h' => $retries24,
+            ];
+        }
+
         $table = $this->tableIn($template);
         if ($table === null) {
             return $this->inner->get_row($query, $output, $y);
+        }
+
+        if (str_contains($template, 'SELECT unlock_at, consecutive_lockouts')) {
+            $row = $this->lockoutTables[$table][$args[0] ?? ''] ?? null;
+            if ($row === null) {
+                return null;
+            }
+
+            return [
+                'unlock_at' => $row['unlock_at'],
+                'consecutive_lockouts' => $row['consecutive_lockouts'],
+            ];
         }
 
         [$ip, $now] = $args;
@@ -245,6 +320,21 @@ class GatekeeperWpdb
     public function get_results(?string $query = null, string $output = 'ARRAY_A'): array
     {
         [$template, $args] = $this->prepared[(string) $query] ?? [(string) $query, []];
+        $logTable = $this->logTableIn($template);
+        if ($logTable !== null) {
+            $rows = $this->filterLogRows($this->logTables[$logTable] ?? [], $template, $args);
+            usort($rows, static function (array $a, array $b): int {
+                $cmp = strcmp((string) ($b['locked_at'] ?? ''), (string) ($a['locked_at'] ?? ''));
+
+                return $cmp !== 0 ? $cmp : ((int) ($b['id'] ?? 0) <=> (int) ($a['id'] ?? 0));
+            });
+            $argCount = count($args);
+            $limit = $argCount >= 2 ? (int) $args[$argCount - 2] : 25;
+            $offset = $argCount >= 2 ? (int) $args[$argCount - 1] : 0;
+
+            return array_slice($rows, $offset, $limit);
+        }
+
         $table = $this->tableIn($template);
         if ($table === null) {
             return $this->inner->get_results($query, $output);
@@ -288,6 +378,98 @@ class GatekeeperWpdb
     public function suppress_errors(bool $suppress = true): bool
     {
         return true;
+    }
+
+    /** Name of the lockout log table a statement targets, or null. */
+    private function logTableIn(string $sql): ?string
+    {
+        if (preg_match('/`([a-z0-9_]*clockwork_lockout_log)`/i', $sql, $m)) {
+            $this->logTables[$m[1]] ??= [];
+
+            return $m[1];
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<int, mixed>  $args
+     */
+    private function queryLog(string $table, string $template, array $args): int
+    {
+        $rows = &$this->logTables[$table];
+        $rows ??= [];
+
+        if (str_contains($template, 'SET blocked_attempts = blocked_attempts + 1')) {
+            [$nowA, $bucket, $nowB] = $args;
+            $targetIdx = null;
+            foreach ($rows as $idx => $r) {
+                if (($r['bucket'] ?? '') === $bucket && ($r['unlock_at'] ?? '') > $nowB) {
+                    if ($targetIdx === null || (int) $r['id'] > (int) $rows[$targetIdx]['id']) {
+                        $targetIdx = $idx;
+                    }
+                }
+            }
+            if ($targetIdx !== null) {
+                $rows[$targetIdx]['blocked_attempts'] = (int) ($rows[$targetIdx]['blocked_attempts'] ?? 0) + 1;
+                $rows[$targetIdx]['last_blocked_at'] = $nowA;
+
+                return $this->rows_affected = 1;
+            }
+
+            return $this->rows_affected = 0;
+        }
+
+        if (str_starts_with(ltrim($template), 'TRUNCATE TABLE')) {
+            $rows = [];
+
+            return 1;
+        }
+
+        if (str_starts_with(ltrim($template), 'DELETE FROM') && str_contains($template, 'WHERE locked_at < %s')) {
+            [$cutoff] = $args;
+            $before = count($rows);
+            $rows = array_values(array_filter($rows, static fn (array $r): bool => (string) ($r['locked_at'] ?? '') >= (string) $cutoff));
+
+            return $this->rows_affected = $before - count($rows);
+        }
+
+        if (str_starts_with(ltrim($template), 'DELETE FROM') && str_contains($template, 'ORDER BY locked_at ASC, id ASC LIMIT %d')) {
+            [$excess] = $args;
+            $excess = max(0, (int) $excess);
+            usort($rows, static function (array $a, array $b): int {
+                $cmp = strcmp((string) ($a['locked_at'] ?? ''), (string) ($b['locked_at'] ?? ''));
+
+                return $cmp !== 0 ? $cmp : ((int) ($a['id'] ?? 0) <=> (int) ($b['id'] ?? 0));
+            });
+            $removed = min($excess, count($rows));
+            $rows = array_values(array_slice($rows, $removed));
+
+            return $this->rows_affected = $removed;
+        }
+
+        throw new \LogicException('GatekeeperWpdb does not emulate log query: ' . $template);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rows
+     * @param  array<int, mixed>  $args
+     * @return list<array<string, mixed>>
+     */
+    private function filterLogRows(array $rows, string $template, array $args): array
+    {
+        if (! str_contains($template, 'WHERE ip LIKE %s')) {
+            return $rows;
+        }
+
+        $needle = strtolower(trim((string) ($args[0] ?? ''), '%'));
+        $needle = stripslashes($needle);
+
+        return array_values(array_filter($rows, static function (array $r) use ($needle): bool {
+            return str_contains(strtolower((string) ($r['ip'] ?? '')), $needle)
+                || str_contains(strtolower((string) ($r['username'] ?? '')), $needle)
+                || str_contains(strtolower((string) ($r['gateway'] ?? '')), $needle);
+        }));
     }
 
     /** Name of the lockout table a statement targets, or null. */

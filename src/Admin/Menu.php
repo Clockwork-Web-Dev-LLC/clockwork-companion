@@ -52,6 +52,7 @@ class Menu
         add_action('admin_post_clockwork_gatekeeper_save_settings', [GatekeeperPage::class, 'handleSave']);
         add_action('admin_post_clockwork_gatekeeper_unlock_ip', [GatekeeperPage::class, 'handleUnlockIp']);
         add_action('admin_post_clockwork_gatekeeper_unlock_all', [GatekeeperPage::class, 'handleUnlockAll']);
+        add_action('admin_post_clockwork_gatekeeper_clear_log', [GatekeeperPage::class, 'handleClearLog']);
 
         UnlockPage::registerAjax();
         \ClockworkCompanion\Admin\Pages\ConnectionPage::registerAjax();

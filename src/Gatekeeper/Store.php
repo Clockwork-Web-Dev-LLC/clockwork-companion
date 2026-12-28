@@ -125,7 +125,7 @@ class Store
      * Records a failed authentication attempt that was not reserved first,
      * and locks the address when it reaches the threshold.
      */
-    public static function incrementFailure(string $ip): void
+    public static function incrementFailure(string $ip, string $username = '', ?string $gateway = null): void
     {
         if (self::isIgnored($ip, false)) {
             return;
@@ -138,7 +138,7 @@ class Store
         }
 
         if (self::reserveAttempt($ip) >= (int) Settings::get()['threshold']) {
-            self::lock($ip);
+            self::lock($ip, $username, $gateway);
         }
     }
 
@@ -264,7 +264,7 @@ class Store
      * consecutive_lockouts only carries over when the previous lockout ended
      * less than `consecutive_reset_seconds` ago.
      */
-    public static function lock(string $ip): void
+    public static function lock(string $ip, string $username = '', ?string $gateway = null): void
     {
         $settings = Settings::get();
         $consecutiveThreshold = (int) $settings['consecutive_lockouts_for_extended'];
@@ -301,11 +301,12 @@ class Store
             $now
         ));
 
+        $inserted = 0;
         if ((int) $updated === 0) {
             // No row to update: either none exists yet, or the address is
             // already locked. INSERT IGNORE creates the first case and leaves
             // the second alone.
-            $wpdb->query($wpdb->prepare(
+            $inserted = (int) $wpdb->query($wpdb->prepare(
                 "INSERT IGNORE INTO `{$table}` (ip, unlock_at, consecutive_lockouts, attempts, created_at, updated_at)
                  VALUES (%s, %s, 1, 0, %s, %s)",
                 $bucket,
@@ -315,18 +316,35 @@ class Store
             ));
         }
 
-        $unlockAt = $wpdb->get_var($wpdb->prepare(
-            "SELECT unlock_at FROM `{$table}` WHERE ip = %s LIMIT 1",
+        $lockState = $wpdb->get_row($wpdb->prepare(
+            "SELECT unlock_at, consecutive_lockouts FROM `{$table}` WHERE ip = %s LIMIT 1",
             $bucket
-        ));
+        ), ARRAY_A);
         $wpdb->suppress_errors(false);
 
+        $unlockAt = is_array($lockState) ? ($lockState['unlock_at'] ?? null) : null;
+        $consecutiveCount = is_array($lockState) ? max(1, (int) ($lockState['consecutive_lockouts'] ?? 1)) : 1;
+        $unlockTs = is_string($unlockAt) ? strtotime($unlockAt . ' UTC') : false;
+
         if (wp_using_ext_object_cache()) {
-            $unlockTs = is_string($unlockAt) ? strtotime($unlockAt . ' UTC') : false;
             if ($unlockTs !== false && $unlockTs > $nowTs) {
                 wp_cache_set("gatekeeper_locked:{$bucket}", $unlockTs, self::cacheGroup(), $unlockTs - $nowTs);
             }
             wp_cache_delete("gatekeeper_attempts:{$bucket}", self::cacheGroup());
+        }
+
+        // Only log when this call actually transitioned the IP into a locked
+        // state, so parallel callers racing on lock() don't duplicate entries.
+        if (((int) $updated > 0 || $inserted > 0) && is_string($unlockAt) && $unlockTs !== false && $unlockTs > $nowTs) {
+            LockoutLog::recordLockout(
+                $ip,
+                $username,
+                $gateway,
+                $consecutiveCount,
+                $unlockTs - $nowTs,
+                $unlockAt,
+                $nowTs
+            );
         }
     }
 
@@ -663,6 +681,8 @@ class Store
             $cutoff
         ));
         $wpdb->suppress_errors(false);
+
+        LockoutLog::prune();
     }
 
     private static function maybeLazyPrune(): void

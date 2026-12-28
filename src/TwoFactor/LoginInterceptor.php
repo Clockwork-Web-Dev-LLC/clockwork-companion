@@ -331,7 +331,12 @@ class LoginInterceptor
             return false;
         }
 
-        return \ClockworkCompanion\Gatekeeper\Store::isLocked($client['ip']) !== null;
+        $locked = \ClockworkCompanion\Gatekeeper\Store::isLocked($client['ip']) !== null;
+        if ($locked) {
+            \ClockworkCompanion\Gatekeeper\LockoutLog::recordBlockedAttempt($client['ip']);
+        }
+
+        return $locked;
     }
 
     private static function audit(string $reason): void

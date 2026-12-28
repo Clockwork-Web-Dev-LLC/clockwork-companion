@@ -5,6 +5,16 @@ Versions track `CLOCKWORK_COMPANION_VERSION` in `clockwork-companion.php`. Earli
 ## [Unreleased]
 
 
+## 1.47.0 — 2026-12-28
+
+### Added
+- **Gatekeeper Lockout Log (`wp_clockwork_lockout_log`)**: persistent history of login lockouts right on **Clockwork → Gatekeeper** (similar to Limit Login Attempts Reloaded).
+  - Records each lockout event with timestamp (UTC), client IP, attempted username, gateway (`wp-login`, `xmlrpc`, `rest`, `ajax`, `2fa`, `cli`), consecutive lockout number, and lockout duration.
+  - Tracks extra blocked retry attempts on the active lockout row (`blocked_attempts` + `last_blocked_at`) so high-rate bot floods never bloat the log table.
+  - Adds a 24h / 7d / 30d summary strip, search filter (IP, username, or gateway), pagination (25/page), and an agency-only **Clear log** button on the Gatekeeper admin screen.
+  - Network-wide on multisite (schema `v3`) and auto-pruned to 30 days / 1,000 rows via lazy prune and the hourly `clockwork_gatekeeper_prune` cron.
+
+
 ## 1.46.5 — 2026-12-21
 
 ### Fixed

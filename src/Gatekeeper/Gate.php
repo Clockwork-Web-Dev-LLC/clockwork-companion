@@ -43,7 +43,7 @@ class Gate
         // request once the password is right: the reservation must be handed
         // back before that.
         add_filter('authenticate', [self::class, 'releaseIfAuthenticated'], PHP_INT_MAX - 1, 3);
-        add_action('wp_login_failed', [self::class, 'onLoginFailed']);
+        add_action('wp_login_failed', [self::class, 'onLoginFailed'], 10, 2);
     }
 
     /**
@@ -66,6 +66,7 @@ class Gate
         }
 
         $lockout = Store::isLocked($ip);
+        $justLocked = false;
 
         // Count the attempt now. Core does not treat an empty username or
         // password as a failed login (wp_login_failed is not fired), and a
@@ -76,8 +77,9 @@ class Gate
                 // More attempts started inside the window than the threshold
                 // allows: they are running in parallel, or their requests
                 // died before reporting back. Either way, lock now.
-                Store::lock($ip);
+                Store::lock($ip, (string) $username);
                 $lockout = Store::isLocked($ip);
+                $justLocked = true;
             } else {
                 self::$pending[Store::bucket($ip)][] = $count;
             }
@@ -85,6 +87,10 @@ class Gate
 
         if ($lockout === null) {
             return $user;
+        }
+
+        if (! $justLocked) {
+            LockoutLog::recordBlockedAttempt($ip);
         }
 
         $error = new WP_Error(
@@ -134,7 +140,7 @@ class Gate
         return $user;
     }
 
-    public static function onLoginFailed($username = ''): void
+    public static function onLoginFailed($username = '', $error = null): void
     {
         if (self::isClockworkRest()) {
             return;
@@ -150,12 +156,17 @@ class Gate
             return;
         }
 
+        $gateway = ($error instanceof WP_Error && $error->get_error_code() === 'clockwork_2fa_bad_code')
+            ? LockoutLog::GATEWAY_2FA
+            : null;
+        $userStr = is_scalar($username) ? (string) $username : '';
+
         $bucket = Store::bucket($ip);
         if (! empty(self::$pending[$bucket])) {
             // Already counted when the attempt started.
             $count = (int) array_shift(self::$pending[$bucket]);
             if ($count >= (int) Settings::get()['threshold']) {
-                Store::lock($ip);
+                Store::lock($ip, $userStr, $gateway);
             }
 
             return;
@@ -164,7 +175,7 @@ class Gate
         // A failure that did not pass through earlyLockoutCheck (or whose
         // reservation was handed back because a later check rejected valid
         // credentials).
-        Store::incrementFailure($ip);
+        Store::incrementFailure($ip, $userStr, $gateway);
     }
 
     /**

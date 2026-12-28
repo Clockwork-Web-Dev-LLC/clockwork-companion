@@ -1012,7 +1012,7 @@ class GatekeeperTest extends TestCase
 
         Schema::ensureInstalled();
 
-        $this->assertSame(2, get_site_option(Schema::VERSION_OPTION));
+        $this->assertSame(Schema::SCHEMA_VERSION, get_site_option(Schema::VERSION_OPTION));
         $this->assertArrayNotHasKey('wp_2_clockwork_lockouts', $this->db->lockoutTables);
         $this->assertSame(['203.0.113.7'], array_keys($this->db->rows()));
         $this->assertSame(6, $GLOBALS['wp_test_site_options'][Settings::OPTION]['threshold']);
