@@ -19,6 +19,9 @@ use ClockworkCompanion\ActionLog\Repository as ActionLogRepository;
  *     this user" — there is no wfls-2fa-active user meta.
  *   - Detection: the `wordfence_ls_version` wp_option persists across
  *     deactivation, as do the wfls_* tables.
+ *   - The full Wordfence plugin bundles the same login security module and
+ *     uses the same tables, with no standalone plugin installed. Only the
+ *     standalone plugin is being discontinued.
  *   - recovery is 40 raw bytes (5 × 8-byte codes, unhashed). We don't
  *     migrate them: fresh Companion backup codes are generated instead,
  *     shown once at migration time, hashed at rest.
@@ -44,8 +47,8 @@ class WflsMigrator
     }
 
     /**
-     * True when the plugin's data is still in the DB but the plugin
-     * itself is no longer active — the "migrate now or lose it" state:
+     * True when the data is still in the DB but nothing from Wordfence is
+     * enforcing it any more — the "migrate now or lose it" state:
      * WFLS's login gate is already gone, so 2FA is silently OFF for
      * users who think they still have it.
      */
@@ -54,7 +57,42 @@ class WflsMigrator
         return self::isWflsPresent() && ! self::isWflsActive();
     }
 
+    /**
+     * True while Wordfence is enforcing these 2FA setups at sign-in, from
+     * either the standalone plugin or the full Wordfence plugin.
+     */
     public static function isWflsActive(): bool
+    {
+        return self::isStandaloneActive() || self::isBuiltInActive();
+    }
+
+    /**
+     * True when the full Wordfence plugin loaded its bundled login security
+     * module and its two-factor setting is on. Reads what Wordfence actually
+     * loaded in this request, so a renamed folder, a network activation or
+     * its legacy-2FA mode can't mislead us.
+     */
+    public static function isBuiltInActive(): bool
+    {
+        if (! defined('WORDFENCE_LS_FROM_CORE') || ! constant('WORDFENCE_LS_FROM_CORE')
+            || ! class_exists('WordfenceLS\\Controller_WordfenceLS', false)) {
+            return false;
+        }
+
+        // Older Wordfence versions have no global 2FA switch: always on.
+        $settings = 'WordfenceLS\\Controller_Settings';
+        if (! method_exists($settings, 'shared') || ! method_exists($settings, 'is_2fa_enabled')) {
+            return true;
+        }
+
+        try {
+            return (bool) $settings::shared()->is_2fa_enabled();
+        } catch (\Throwable $e) {
+            return true;
+        }
+    }
+
+    private static function isStandaloneActive(): bool
     {
         if (! function_exists('is_plugin_active')) {
             require_once ABSPATH.'wp-admin/includes/plugin.php';
