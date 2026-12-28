@@ -5,6 +5,12 @@ Versions track `CLOCKWORK_COMPANION_VERSION` in `clockwork-companion.php`. Earli
 ## [Unreleased]
 
 
+## 1.48.0 — 2026-12-28
+
+### Added
+- **`CLOCKWORK_GATEKEEPER_SITE_ADMINS` constant (`Admin\Pages\GatekeeperPage`)**: set to `true` in `wp-config.php`, it shows **Clockwork → Gatekeeper** to that site's own administrators, not only agency users. They can see the status, active lockouts and lockout log, and unlock addresses. Changing the policy and clearing the log stay agency-only. Off by default, so other sites are unchanged.
+
+
 ## 1.47.1 — 2026-12-28
 
 ### Fixed

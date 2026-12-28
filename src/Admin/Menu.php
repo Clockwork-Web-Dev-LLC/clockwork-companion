@@ -303,7 +303,8 @@ class Menu
         );
 
         // Gatekeeper lists visitors' addresses and can lift lockouts, so it
-        // is agency-only. Registered either way so its URL resolves for an
+        // is agency-only unless the site opens it to its administrators
+        // (see GatekeeperPage::canAccess()). Registered either way so its URL resolves for an
         // agency user; a client admin gets no sidebar entry and the page
         // itself refuses them.
         add_submenu_page(
